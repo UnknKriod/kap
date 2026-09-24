@@ -125,7 +125,8 @@ class KapVpnService : VpnService() {
                 VpnState.updateStatus(VpnStatus.CONNECTING)
                 try {
                     stopVpnInternal(isRestarting = true)
-                    delay(1000)
+                    delay(200)
+                    if (VpnState.status.value != VpnStatus.CONNECTING) return@withLock
                     runVpnTaskLocked(configId)
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in restartVpn", e)
@@ -270,8 +271,9 @@ class KapVpnService : VpnService() {
                     if (currentConfigId == configId) return@withLock
                     VpnState.updateStatus(VpnStatus.CONNECTING)
                     stopVpnInternal(isRestarting = true)
-                    delay(500)
+                    delay(200)
                 }
+                if (VpnState.status.value == VpnStatus.STOPPING) return@withLock
                 try {
                     runVpnTaskLocked(configId)
                 } catch (e: Exception) {
@@ -298,7 +300,9 @@ class KapVpnService : VpnService() {
 
             val builder = Builder()
                 .addAddress("198.18.0.1", 24)
+                .addAddress("fd00::1", 128)
                 .addRoute("0.0.0.0", 0)
+                .addRoute("::", 0)
                 .addRoute("100.64.0.0", 10)
                 .addDnsServer("8.8.8.8")
                 .setMtu(1280)
@@ -359,7 +363,11 @@ class KapVpnService : VpnService() {
             val sbResult = KapCore.startSingBox(sbConfig, tunInterface!!.fd)
             if (sbResult != 0) throw Exception("Failed to start sing-box: $sbResult")
 
-            delay(500)
+            if (VpnState.status.value == VpnStatus.STOPPING) {
+                stopVpnInternal(isRestarting = false)
+                return
+            }
+
             VpnState.updateStatus(VpnStatus.CONNECTED)
             activeEndpoints = finalEndpoints
             val activeNames = finalEndpoints.joinToString(", ") { it.name }
@@ -368,7 +376,9 @@ class KapVpnService : VpnService() {
             startStatsJob()
             startConnectivityJob()
         } catch (e: Exception) {
-            tunInterface?.close()
+            try {
+                tunInterface?.close()
+            } catch (_: Exception) {}
             tunInterface = null
             throw e
         }
@@ -475,10 +485,10 @@ class KapVpnService : VpnService() {
               ${if (directRu) """{ "domain_suffix": [".ru", ".xn--p1ai", ".su", ".am", ".kz", ".by"], "server": "dns_direct" },""" else ""}
               { "query_type": ["A", "AAAA"], "server": "dns_proxy" }
             ],
-            "final": "dns_proxy", "strategy": "ipv4_only"
+            "final": "dns_proxy", "strategy": "prefer_ipv4"
           },
           "inbounds": [
-            { "type": "tun", "tag": "tun-in", "address": ["198.18.0.2/24"], "mtu": 1280, "stack": "gvisor", "auto_route": false, "strict_route": false }
+            { "type": "tun", "tag": "tun-in", "address": ["198.18.0.2/24", "fd00::2/128"], "mtu": 1280, "stack": "gvisor", "auto_route": false, "strict_route": false }
           ],
           "outbounds": [
             { "type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": $socksPort },
@@ -521,14 +531,36 @@ class KapVpnService : VpnService() {
         }
     }
 
-    private suspend fun stopVpnInternal(isRestarting: Boolean = false) {
-        KapCore.stopSingBox()
-        delay(300)
-        KapCore.stop()
-        tunInterface?.close()
-        tunInterface = null
-        setUnderlyingNetworks(null)
-        if (!isRestarting) VpnState.updateStatus(VpnStatus.DISCONNECTED)
+    private suspend fun stopVpnInternal(isRestarting: Boolean = false) = withContext(Dispatchers.IO) {
+        try {
+            tunInterface?.close()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error closing tunInterface", e)
+        } finally {
+            tunInterface = null
+        }
+
+        try {
+            setUnderlyingNetworks(null)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error resetting underlying networks", e)
+        }
+
+        if (!isRestarting) {
+            VpnState.updateStatus(VpnStatus.DISCONNECTED)
+        }
+
+        try {
+            KapCore.stopSingBox()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping SingBox", e)
+        }
+
+        try {
+            KapCore.stop()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping KapCore", e)
+        }
     }
 
     private fun startStatsJob() {
@@ -591,15 +623,29 @@ class KapVpnService : VpnService() {
         runBlocking {
             withContext(Dispatchers.IO) {
                 vpnLock.withLock {
-                    KapCore.stopSingBox()
-                    KapCore.stop()
-                    tunInterface?.close()
-                    tunInterface = null
+                    try {
+                        tunInterface?.close()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error closing tunInterface in onDestroy", e)
+                    } finally {
+                        tunInterface = null
+                    }
+                    try {
+                        setUnderlyingNetworks(null)
+                    } catch (_: Exception) {}
+                    try {
+                        KapCore.stopSingBox()
+                    } catch (_: Exception) {}
+                    try {
+                        KapCore.stop()
+                    } catch (_: Exception) {}
                 }
             }
         }
         if (VpnState.status.value != VpnStatus.DISCONNECTED) VpnState.updateStatus(VpnStatus.DISCONNECTED)
-        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
+        try {
+            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {}
         super.onDestroy()
     }
 }
