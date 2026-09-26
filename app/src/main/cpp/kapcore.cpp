@@ -9,8 +9,8 @@
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, TAG, __VA_ARGS__)
 
 extern "C" {
-    int kap_client_start(const char* server, const char* psk, const char* uid, const char* hwid, const char* socks_addr, int behind_cdn, int debug, int downlink_workers, int uplink_pipeline, int insecure, int cookie_uplink);
-    int kap_client_start_multi(const char* server, const char* endpoints_json, const char* endpoints_behind_cdn_json, const char* endpoints_cookie_uplink_json, const char* psk, const char* uid, const char* hwid, const char* socks_addr, int behind_cdn, int debug, int downlink_workers, int uplink_pipeline, int insecure, int cookie_uplink);
+    int kap_client_start(const char* server, const char* psk, const char* uid, const char* hwid, const char* socks_addr, int behind_cdn, int debug, int downlink_workers, int uplink_pipeline, int insecure, int cookie_uplink, int split_uplink);
+    int kap_client_start_multi(const char* server, const char* endpoints_json, const char* endpoints_behind_cdn_json, const char* endpoints_cookie_uplink_json, const char* endpoints_split_uplink_json, const char* psk, const char* uid, const char* hwid, const char* socks_addr, int behind_cdn, int debug, int downlink_workers, int uplink_pipeline, int insecure, int cookie_uplink, int split_uplink);
     void kap_client_stop();
     int kap_singbox_start(const char* config_json, int tun_fd);
     void kap_singbox_stop();
@@ -58,7 +58,8 @@ Java_me_unknkriod_kapclient_native_KapCore_start(
         jint downlinkWorkers,
         jint uplinkPipeline,
         jboolean insecure,
-        jboolean cookieUplink) {
+        jboolean cookieUplink,
+        jboolean splitUplink) {
 
     static bool logger_started = false;
     if (!logger_started) {
@@ -88,7 +89,8 @@ Java_me_unknkriod_kapclient_native_KapCore_start(
         downlinkWorkers,
         uplinkPipeline,
         insecure ? 1 : 0,
-        cookieUplink ? 1 : 0
+        cookieUplink ? 1 : 0,
+        splitUplink ? 1 : 0
     );
 
     env->ReleaseStringUTFChars(serverUrl, nativeServerUrl);
@@ -109,6 +111,7 @@ Java_me_unknkriod_kapclient_native_KapCore_startMulti(
         jstring endpointsJson,
         jstring endpointsBehindCdnJson,
         jstring endpointsCookieUplinkJson,
+        jstring endpointsSplitUplinkJson,
         jbyteArray psk,
         jstring uid,
         jstring hwid,
@@ -118,7 +121,8 @@ Java_me_unknkriod_kapclient_native_KapCore_startMulti(
         jint downlinkWorkers,
         jint uplinkPipeline,
         jboolean insecure,
-        jboolean cookieUplink) {
+        jboolean cookieUplink,
+        jboolean splitUplink) {
 
     static bool logger_started = false;
     if (!logger_started) {
@@ -130,6 +134,7 @@ Java_me_unknkriod_kapclient_native_KapCore_startMulti(
     const char *nativeEndpointsJson = endpointsJson ? env->GetStringUTFChars(endpointsJson, 0) : nullptr;
     const char *nativeEndpointsBehindCdnJson = endpointsBehindCdnJson ? env->GetStringUTFChars(endpointsBehindCdnJson, 0) : nullptr;
     const char *nativeEndpointsCookieUplinkJson = endpointsCookieUplinkJson ? env->GetStringUTFChars(endpointsCookieUplinkJson, 0) : nullptr;
+    const char *nativeEndpointsSplitUplinkJson = endpointsSplitUplinkJson ? env->GetStringUTFChars(endpointsSplitUplinkJson, 0) : nullptr;
     const char *nativeUid = uid ? env->GetStringUTFChars(uid, 0) : nullptr;
     const char *nativeHwid = hwid ? env->GetStringUTFChars(hwid, 0) : nullptr;
     const char *nativeSocks5Addr = env->GetStringUTFChars(socks5Addr, 0);
@@ -145,6 +150,7 @@ Java_me_unknkriod_kapclient_native_KapCore_startMulti(
         nativeEndpointsJson,
         nativeEndpointsBehindCdnJson,
         nativeEndpointsCookieUplinkJson,
+        nativeEndpointsSplitUplinkJson,
         nativePsk,
         nativeUid,
         nativeHwid,
@@ -154,13 +160,15 @@ Java_me_unknkriod_kapclient_native_KapCore_startMulti(
         downlinkWorkers,
         uplinkPipeline,
         insecure ? 1 : 0,
-        cookieUplink ? 1 : 0
+        cookieUplink ? 1 : 0,
+        splitUplink ? 1 : 0
     );
 
     env->ReleaseStringUTFChars(serverUrl, nativeServerUrl);
     if (nativeEndpointsJson) env->ReleaseStringUTFChars(endpointsJson, nativeEndpointsJson);
     if (nativeEndpointsBehindCdnJson) env->ReleaseStringUTFChars(endpointsBehindCdnJson, nativeEndpointsBehindCdnJson);
     if (nativeEndpointsCookieUplinkJson) env->ReleaseStringUTFChars(endpointsCookieUplinkJson, nativeEndpointsCookieUplinkJson);
+    if (nativeEndpointsSplitUplinkJson) env->ReleaseStringUTFChars(endpointsSplitUplinkJson, nativeEndpointsSplitUplinkJson);
     if (nativeUid) env->ReleaseStringUTFChars(uid, nativeUid);
     if (nativeHwid) env->ReleaseStringUTFChars(hwid, nativeHwid);
     env->ReleaseStringUTFChars(socks5Addr, nativeSocks5Addr);

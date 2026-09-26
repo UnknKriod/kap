@@ -26,7 +26,6 @@ object Base85 {
         val length = cleanText.length
         if (length == 0) return ByteArray(0)
         if (length % 5 != 0) {
-            android.util.Log.e("Base85", "Invalid length: $length. String start: ${cleanText.take(20)}")
             throw IllegalArgumentException("Invalid Base85 length: $length")
         }
 

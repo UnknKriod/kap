@@ -16,6 +16,7 @@ data class VpnConfig(
     val uplinkPipeline: Int = 4,
     val insecure: Boolean = false,
     val cookieUplink: Boolean = false,
+    val splitUplink: Boolean = false,
     val inPool: Boolean = false,
     val subscriptionId: Long? = null,
     val trafficUsed: Long = 0,

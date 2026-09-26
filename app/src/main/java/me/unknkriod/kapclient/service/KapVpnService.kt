@@ -339,12 +339,14 @@ class KapVpnService : VpnService() {
             val urlsJson = Json.encodeToString(finalEndpoints.map { it.server })
             val behindsJson = Json.encodeToString(finalEndpoints.map { it.behindCdn })
             val cookiesJson = Json.encodeToString(finalEndpoints.map { it.cookieUplink })
+            val splitsJson = Json.encodeToString(finalEndpoints.map { it.splitUplink })
 
             val result = KapCore.startMulti(
                 serverUrl = config.server,
                 endpointsJson = urlsJson,
                 endpointsBehindCdnJson = behindsJson,
                 endpointsCookieUplinkJson = cookiesJson,
+                endpointsSplitUplinkJson = splitsJson,
                 psk = psk.toByteArray(),
                 uid = config.uid,
                 hwid = config.hwid,
@@ -354,7 +356,8 @@ class KapVpnService : VpnService() {
                 downlinkWorkers = config.downlinkWorkers,
                 uplinkPipeline = config.uplinkPipeline,
                 insecure = config.insecure,
-                cookieUplink = config.cookieUplink
+                cookieUplink = config.cookieUplink,
+                splitUplink = config.splitUplink
             )
             if (result != 0) throw Exception("Failed to start KapCore: $result")
             

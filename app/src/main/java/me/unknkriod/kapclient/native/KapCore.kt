@@ -28,7 +28,8 @@ object KapCore {
         downlinkWorkers: Int,
         uplinkPipeline: Int,
         insecure: Boolean,
-        cookieUplink: Boolean
+        cookieUplink: Boolean,
+        splitUplink: Boolean
     ): Int
 
     external fun startMulti(
@@ -36,6 +37,7 @@ object KapCore {
         endpointsJson: String?,
         endpointsBehindCdnJson: String?,
         endpointsCookieUplinkJson: String?,
+        endpointsSplitUplinkJson: String?,
         psk: ByteArray,
         uid: String?,
         hwid: String?,
@@ -45,7 +47,8 @@ object KapCore {
         downlinkWorkers: Int,
         uplinkPipeline: Int,
         insecure: Boolean,
-        cookieUplink: Boolean
+        cookieUplink: Boolean,
+        splitUplink: Boolean
     ): Int
 
     external fun stop(): Int

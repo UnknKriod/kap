@@ -1,7 +1,14 @@
 package me.unknkriod.kapclient.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -11,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -20,6 +28,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.unknkriod.kapclient.R
 import me.unknkriod.kapclient.data.VpnConfig
 import me.unknkriod.kapclient.ui.viewmodel.VpnViewModel
+
+private enum class UplinkMode {
+    QUERY,
+    COOKIE,
+    SPLIT
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,10 +58,16 @@ fun EditConfigScreen(
         }
     }
     
-    var sni by remember { mutableStateOf(existingConfig?.sni ?: "") }
-    
     var behindCdn by remember { mutableStateOf(existingConfig?.behindCdn ?: false) }
-    var cookieUplink by remember { mutableStateOf(existingConfig?.cookieUplink ?: false) }
+    var uplinkMode by remember {
+        mutableStateOf(
+            when {
+                existingConfig?.splitUplink == true -> UplinkMode.SPLIT
+                existingConfig?.cookieUplink == true -> UplinkMode.COOKIE
+                else -> UplinkMode.QUERY
+            }
+        )
+    }
     var debug by remember { mutableStateOf(existingConfig?.debug ?: false) }
     var insecure by remember { mutableStateOf(existingConfig?.insecure ?: false) }
 
@@ -70,11 +90,12 @@ fun EditConfigScreen(
                             behindCdn = behindCdn,
                             debug = debug,
                             insecure = insecure,
-                            cookieUplink = cookieUplink,
+                            cookieUplink = uplinkMode == UplinkMode.COOKIE,
+                            splitUplink = uplinkMode == UplinkMode.SPLIT,
                             downlinkWorkers = existingConfig?.downlinkWorkers ?: 2,
                             uplinkPipeline = existingConfig?.uplinkPipeline ?: 8,
                             subscriptionId = existingConfig?.subscriptionId,
-                            sni = sni.ifBlank { null }
+                            sni = existingConfig?.sni
                         )
                         viewModel.saveConfig(config, psk)
                         onNavigateBack()
@@ -124,13 +145,6 @@ fun EditConfigScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
             )
 
-            OutlinedTextField(
-                value = sni,
-                onValueChange = { sni = it },
-                label = { Text("SNI (Optional)") },
-                modifier = Modifier.fillMaxWidth()
-            )
-
             HorizontalDivider()
             Text("Advanced Settings", fontWeight = FontWeight.Bold)
 
@@ -138,10 +152,89 @@ fun EditConfigScreen(
                 Checkbox(checked = behindCdn, onCheckedChange = { behindCdn = it })
                 Text("Behind CDN")
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = cookieUplink, onCheckedChange = { cookieUplink = it })
-                Text("Cookie Uplink")
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(48.dp)
+            ) {
+                Text(
+                    text = "Uplink",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .height(42.dp)
+                        .width(220.dp)
+                ) {
+                    val targetIndex = when (uplinkMode) {
+                        UplinkMode.QUERY -> 0f
+                        UplinkMode.COOKIE -> 1f
+                        UplinkMode.SPLIT -> 2f
+                    }
+
+                    val indicatorOffset by animateFloatAsState(
+                        targetValue = targetIndex,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "indicatorOffset"
+                    )
+
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
+                    ) {
+                        val tabWidth = maxWidth / 3
+
+                        Box(
+                            modifier = Modifier
+                                .offset(x = tabWidth * indicatorOffset)
+                                .width(tabWidth)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val modes = listOf(
+                                UplinkMode.QUERY to "Query",
+                                UplinkMode.COOKIE to "Cookie",
+                                UplinkMode.SPLIT to "Split"
+                            )
+
+                            modes.forEach { (mode, label) ->
+                                val isSelected = uplinkMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { uplinkMode = mode },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = insecure, onCheckedChange = { insecure = it })
                 Column {
