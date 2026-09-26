@@ -298,18 +298,23 @@ class KapVpnService : VpnService() {
             val endpoints = database.vpnConfigDao().getAllInPool()
             val psk = securityManager.getPsk(configId) ?: throw Exception("PSK not found")
 
+            val prefs = getSharedPreferences("vpn_prefs", MODE_PRIVATE)
+            val ipv6Enabled = prefs.getBoolean("ipv6_enabled", false)
+
             val builder = Builder()
                 .addAddress("198.18.0.1", 24)
-                .addAddress("fd00::1", 128)
                 .addRoute("0.0.0.0", 0)
-                .addRoute("::", 0)
                 .addRoute("100.64.0.0", 10)
                 .addDnsServer("8.8.8.8")
                 .setMtu(1280)
                 .setSession("KAP Client")
                 .setBlocking(false)
 
-            val prefs = getSharedPreferences("vpn_prefs", MODE_PRIVATE)
+            if (ipv6Enabled) {
+                builder.addAddress("fd00::1", 128)
+                builder.addRoute("::", 0)
+            }
+
             val proxyMode = prefs.getString("proxy_mode", "allowed") ?: "allowed"
             val proxiedApps = database.proxyAppDao().getProxiedPackageNames()
 
@@ -353,12 +358,16 @@ class KapVpnService : VpnService() {
             )
             if (result != 0) throw Exception("Failed to start KapCore: $result")
             
-            val sbConfig = generateSingBoxConfig(1080, prefs.getBoolean("direct_russian_sites", false), 
-                prefs.getBoolean("direct_whitelist", true), 
-                prefs.getString("routing_block", "") ?: "", 
-                prefs.getString("routing_direct", "") ?: "", 
-                prefs.getString("routing_proxy", "") ?: "", 
-                prefs.getString("routing_default", "proxy") ?: "proxy")
+            val sbConfig = generateSingBoxConfig(
+                socksPort = 1080,
+                directRu = prefs.getBoolean("direct_russian_sites", false), 
+                directWhitelist = prefs.getBoolean("direct_whitelist", true), 
+                blockRules = prefs.getString("routing_block", "") ?: "", 
+                directRules = prefs.getString("routing_direct", "") ?: "", 
+                proxyRules = prefs.getString("routing_proxy", "") ?: "", 
+                defaultOutbound = prefs.getString("routing_default", "proxy") ?: "proxy",
+                ipv6Enabled = ipv6Enabled
+            )
             
             val sbResult = KapCore.startSingBox(sbConfig, tunInterface!!.fd)
             if (sbResult != 0) throw Exception("Failed to start sing-box: $sbResult")
@@ -411,7 +420,8 @@ class KapVpnService : VpnService() {
 
     private fun generateSingBoxConfig(
         socksPort: Int, directRu: Boolean, directWhitelist: Boolean,
-        blockRules: String, directRules: String, proxyRules: String, defaultOutbound: String
+        blockRules: String, directRules: String, proxyRules: String, defaultOutbound: String,
+        ipv6Enabled: Boolean
     ): String {
         val rules = mutableListOf<String>()
         val ruleSets = mutableListOf<String>()
@@ -454,6 +464,9 @@ class KapVpnService : VpnService() {
         rules.add("""{ "inbound": ["tun-in"], "action": "sniff" }""")
         rules.add("""{ "type": "logical", "mode": "or", "rules": [ { "protocol": "dns" }, { "port": 53 } ], "action": "hijack-dns" }""")
         rules.add("""{ "network": ["icmp"], "action": "route", "outbound": "direct" }""")
+        if (!ipv6Enabled) {
+            rules.add("""{ "ip_version": 6, "action": "route", "outbound": "block" }""")
+        }
         rules.add("""{ "ip_is_private": true, "action": "route", "outbound": "direct" }""")
 
         if (directRu) {
@@ -471,6 +484,9 @@ class KapVpnService : VpnService() {
         val finalRules = mutableListOf("""{ "domain": ["github.com", "raw.githubusercontent.com", "objects.githubusercontent.com"], "action": "route", "outbound": "direct" }""")
         finalRules.addAll(rules)
 
+        val dnsStrategy = if (ipv6Enabled) "prefer_ipv6" else "ipv4_only"
+        val tunAddress = if (ipv6Enabled) """"198.18.0.2/24", "fd00::2/128"""" else """"198.18.0.2/24""""
+
         return """
         {
           "log": { "level": "info", "timestamp": true },
@@ -485,10 +501,10 @@ class KapVpnService : VpnService() {
               ${if (directRu) """{ "domain_suffix": [".ru", ".xn--p1ai", ".su", ".am", ".kz", ".by"], "server": "dns_direct" },""" else ""}
               { "query_type": ["A", "AAAA"], "server": "dns_proxy" }
             ],
-            "final": "dns_proxy", "strategy": "prefer_ipv4"
+            "final": "dns_proxy", "strategy": "$dnsStrategy"
           },
           "inbounds": [
-            { "type": "tun", "tag": "tun-in", "address": ["198.18.0.2/24", "fd00::2/128"], "mtu": 1280, "stack": "gvisor", "auto_route": false, "strict_route": false }
+            { "type": "tun", "tag": "tun-in", "address": [$tunAddress], "mtu": 1280, "stack": "gvisor", "auto_route": false, "strict_route": false }
           ],
           "outbounds": [
             { "type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": $socksPort },
