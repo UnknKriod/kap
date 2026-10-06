@@ -4,10 +4,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
@@ -26,6 +28,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.isActive
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -43,6 +46,13 @@ class KapVpnService : VpnService() {
     private var currentConfigId: Long = -1
     private var lastNetwork: Network? = null
     private val vpnLock = Mutex()
+
+    /**
+     * Incremented for every command received by [onStartCommand]. A stop/pause that
+     * is waiting for [vpnLock] uses it to detect that a newer command arrived in the
+     * meantime and that it must not undo the work of that newer command.
+     */
+    private val commandGeneration = AtomicLong(0L)
 
     private val database by lazy { KapDatabase.getDatabase(this) }
     private val securityManager by lazy { SecurityManager(this) }
@@ -66,7 +76,9 @@ class KapVpnService : VpnService() {
     companion object {
         private const val TAG = "KapVpnService"
         private const val CHANNEL_ID = "vpn_service_channel"
+        private const val ALERT_CHANNEL_ID = "vpn_alert_channel"
         private const val NOTIFICATION_ID = 1
+        private const val NO_CONFIGS_NOTIFICATION_ID = 2
         
         const val ACTION_START = "START"
         const val ACTION_STOP = "STOP"
@@ -122,7 +134,7 @@ class KapVpnService : VpnService() {
         serviceScope.launch {
             vpnLock.withLock {
                 Log.i(TAG, "Restarting VPN (configId=$configId)...")
-                VpnState.updateStatus(VpnStatus.CONNECTING)
+                VpnState.updateStatus(VpnStatus.CONNECTING, this@KapVpnService)
                 try {
                     stopVpnInternal(isRestarting = true)
                     delay(200)
@@ -130,7 +142,7 @@ class KapVpnService : VpnService() {
                     runVpnTaskLocked(configId)
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in restartVpn", e)
-                    VpnState.updateStatus(VpnStatus.DISCONNECTED)
+                    VpnState.updateStatus(VpnStatus.DISCONNECTED, this@KapVpnService)
                     updateNotification("Connection failed: ${e.message}")
                 }
             }
@@ -197,7 +209,7 @@ class KapVpnService : VpnService() {
             }
 
             if (targetIds.isNotEmpty() && !targetIds.contains(currentConfigId)) {
-                VpnState.updateStatus(VpnStatus.OPTIMIZING)
+                VpnState.updateStatus(VpnStatus.OPTIMIZING, this)
                 updatePoolInDb(database, targetIds)
                 restartVpn(targetIds.first())
                 return true
@@ -213,7 +225,7 @@ class KapVpnService : VpnService() {
             }
 
             if (targetIds.isNotEmpty() && !targetIds.contains(currentConfigId)) {
-                VpnState.updateStatus(VpnStatus.OPTIMIZING)
+                VpnState.updateStatus(VpnStatus.OPTIMIZING, this)
                 updatePoolInDb(database, targetIds)
                 restartVpn(targetIds.first())
                 return true
@@ -250,18 +262,189 @@ class KapVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        commandGeneration.incrementAndGet()
+
+        val action = intent?.action
+        if (action == null) {
+            // The system re-created the service after killing the process (START_STICKY
+            // restart). The tunnel died together with the process, so decide from the
+            // persisted user intent - doing nothing here used to leave behind a service
+            // that neither reconnected nor shut down, and whose tile was disconnected
+            // from reality.
+            restoreAfterProcessDeath()
+            return START_STICKY
+        }
+
+        when (action) {
             ACTION_START -> {
-                val configId = intent.getLongExtra(EXTRA_CONFIG_ID, -1)
-                if (configId != -1L) startVpn(configId)
+                if (!promoteToForeground(getString(R.string.status_connecting))) return giveUp(action)
+                val configId = intent.getLongExtra(EXTRA_CONFIG_ID, -1L)
+                if (configId != -1L) startVpn(configId) else startVpnWithPreferredConfig()
             }
-            ACTION_STOP -> stopVpn()
-            ACTION_PAUSE -> pauseVpn()
             ACTION_RESUME -> {
-                if (currentConfigId != -1L) startVpn(currentConfigId)
+                if (!promoteToForeground(getString(R.string.status_connecting))) return giveUp(action)
+                val configId = currentConfigId.takeIf { it != -1L } ?: VpnState.lastConfigId(this)
+                if (configId != -1L) startVpn(configId) else startVpnWithPreferredConfig()
+            }
+            ACTION_STOP -> {
+                // Still go foreground first: the request may arrive through
+                // startForegroundService(), which requires startForeground() within 5s.
+                promoteToForeground(getString(R.string.status_stopping))
+                stopVpn()
+            }
+            ACTION_PAUSE -> {
+                promoteToForeground(getString(R.string.status_paused))
+                pauseVpn()
             }
         }
         return START_STICKY
+    }
+
+    /**
+     * Brings the service to the foreground. Returns false when the system does not
+     * allow this process to run a foreground service (Android 12+: background start
+     * restrictions, Android 14+: blocked foreground service type). Never throws, so an
+     * unhandled exception can no longer crash the process and leave the Quick Settings
+     * tile permanently "unavailable".
+     */
+    private fun promoteToForeground(text: String): Boolean = try {
+        startForeground(NOTIFICATION_ID, createNotification(text))
+        true
+    } catch (e: Exception) {
+        Log.e(TAG, "startForeground() failed", e)
+        false
+    }
+
+    /** The service cannot run right now: fail cleanly instead of lingering half-alive. */
+    private fun giveUp(action: String): Int {
+        Log.w(TAG, "Ignoring $action: foreground service is not allowed right now")
+        VpnState.updateStatus(VpnStatus.DISCONNECTED, this)
+        stopSelf()
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Handles a START_STICKY restart: re-establish the tunnel if the user had asked for
+     * it, keep the "paused" notification if the tunnel was paused, otherwise stop.
+     */
+    private fun restoreAfterProcessDeath() {
+        val desired = VpnState.desiredStatus(this)
+        Log.i(TAG, "Service restarted by the system, desired state = $desired")
+
+        when (desired) {
+            VpnStatus.CONNECTED, VpnStatus.CONNECTING, VpnStatus.OPTIMIZING -> {
+                if (!promoteToForeground(getString(R.string.status_connecting))) {
+                    VpnState.updateStatus(VpnStatus.DISCONNECTED, this)
+                    stopSelf()
+                    return
+                }
+                val configId = VpnState.lastConfigId(this)
+                if (configId != -1L) startVpn(configId) else startVpnWithPreferredConfig()
+            }
+            VpnStatus.PAUSED -> {
+                VpnState.updateStatus(VpnStatus.PAUSED, this)
+                if (!promoteToForeground(getString(R.string.status_paused))) {
+                    VpnState.updateStatus(VpnStatus.DISCONNECTED, this)
+                    stopSelf()
+                }
+            }
+            VpnStatus.DISCONNECTED, VpnStatus.STOPPING -> {
+                VpnState.updateStatus(VpnStatus.DISCONNECTED, this)
+                stopSelf()
+            }
+        }
+    }
+
+    /**
+     * Picks the server to start when the request did not carry a config id (Quick
+     * Settings tile / system restart).
+     *
+     * Only configs the user put in the pool are used - starting an arbitrary config
+     * would silently connect to a server that was never selected in the app.
+     */
+    private fun startVpnWithPreferredConfig() {
+        serviceScope.launch {
+            val configId = try {
+                database.vpnConfigDao().getAllInPool().firstOrNull()?.id
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to pick a config to start", e)
+                null
+            }
+
+            if (configId == null) {
+                Log.w(TAG, "No servers selected, nothing to start")
+                VpnState.updateHasPoolConfigs(false, applicationContext)
+                VpnState.updateStatus(VpnStatus.DISCONNECTED, this@KapVpnService)
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(applicationContext, R.string.no_configs_available, android.widget.Toast.LENGTH_SHORT).show()
+                }
+                notifyNoConfigAvailable()
+                openMainActivity()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return@launch
+            }
+
+            VpnState.updateHasPoolConfigs(true, applicationContext)
+            startVpn(configId)
+        }
+    }
+
+    private fun createAlertNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                ALERT_CHANNEL_ID,
+                getString(R.string.alert_channel_name),
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = getString(R.string.alert_channel_desc)
+                enableVibration(true)
+            }
+            try {
+                getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to create alert notification channel", e)
+            }
+        }
+    }
+
+    private fun notifyNoConfigAvailable() {
+        createAlertNotificationChannel()
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            4,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
+            .setContentTitle(getString(R.string.tile_label))
+            .setContentText(getString(R.string.no_configs_available))
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(NO_CONFIGS_NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to post the no-configs notification", e)
+        }
+    }
+
+    private fun openMainActivity() {
+        val mainIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+        }
+        try {
+            startActivity(mainIntent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to open MainActivity", e)
+        }
     }
 
     private fun startVpn(configId: Long) {
@@ -269,16 +452,15 @@ class KapVpnService : VpnService() {
             vpnLock.withLock {
                 if (VpnState.status.value == VpnStatus.CONNECTED || VpnState.status.value == VpnStatus.CONNECTING) {
                     if (currentConfigId == configId) return@withLock
-                    VpnState.updateStatus(VpnStatus.CONNECTING)
+                    VpnState.updateStatus(VpnStatus.CONNECTING, this@KapVpnService)
                     stopVpnInternal(isRestarting = true)
                     delay(200)
                 }
-                if (VpnState.status.value == VpnStatus.STOPPING) return@withLock
                 try {
                     runVpnTaskLocked(configId)
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in startVpn", e)
-                    VpnState.updateStatus(VpnStatus.DISCONNECTED)
+                    VpnState.updateStatus(VpnStatus.DISCONNECTED, this@KapVpnService)
                     updateNotification("Connection failed: ${e.message}")
                 }
             }
@@ -291,7 +473,7 @@ class KapVpnService : VpnService() {
 
             currentConfigId = configId
             VpnState.updateActiveConfigId(configId)
-            VpnState.updateStatus(VpnStatus.CONNECTING)
+            VpnState.updateStatus(VpnStatus.CONNECTING, this)
             startForeground(NOTIFICATION_ID, createNotification(getString(R.string.status_connecting)))
 
             val config = database.vpnConfigDao().getById(configId) ?: throw Exception("Config not found")
@@ -375,12 +557,15 @@ class KapVpnService : VpnService() {
             val sbResult = KapCore.startSingBox(sbConfig, tunInterface!!.fd)
             if (sbResult != 0) throw Exception("Failed to start sing-box: $sbResult")
 
-            if (VpnState.status.value == VpnStatus.STOPPING) {
-                stopVpnInternal(isRestarting = false)
+            // A stop/pause request may have arrived while the tunnel was being set up.
+            // The status is then no longer "up or pending", so tear down what we just
+            // built (isRestarting = true keeps the state that stopVpn/pauseVpn set).
+            if (!VpnState.status.value.isUp) {
+                stopVpnInternal(isRestarting = true)
                 return
             }
 
-            VpnState.updateStatus(VpnStatus.CONNECTED)
+            VpnState.updateStatus(VpnStatus.CONNECTED, this)
             activeEndpoints = finalEndpoints
             val activeNames = finalEndpoints.joinToString(", ") { it.name }
             updateNotification(getString(R.string.status_connected) + ": $activeNames")
@@ -525,27 +710,42 @@ class KapVpnService : VpnService() {
     }
 
     private fun stopVpn() {
-        VpnState.updateStatus(VpnStatus.STOPPING)
+        val generation = commandGeneration.get()
         statsJob?.cancel()
         connectivityJob?.cancel()
+        VpnState.updateStatus(VpnStatus.DISCONNECTED, this)
         serviceScope.launch {
-            vpnLock.withLock {
-                stopVpnInternal()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+            try {
+                vpnLock.withLock {
+                    // A newer command (e.g. the user immediately reconnecting) may have
+                    // arrived while we were waiting for the lock: the newest one wins.
+                    if (commandGeneration.get() != generation) return@withLock
+                    stopVpnInternal()
+                    if (commandGeneration.get() != generation) return@withLock
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error in stopVpn", e)
             }
         }
     }
 
     private fun pauseVpn() {
-        VpnState.updateStatus(VpnStatus.STOPPING)
+        val generation = commandGeneration.get()
         statsJob?.cancel()
         connectivityJob?.cancel()
+        VpnState.updateStatus(VpnStatus.PAUSED, this)
         serviceScope.launch {
-            vpnLock.withLock {
-                stopVpnInternal()
-                VpnState.updateStatus(VpnStatus.PAUSED)
-                updateNotification(getString(R.string.status_paused))
+            try {
+                vpnLock.withLock {
+                    if (commandGeneration.get() != generation) return@withLock
+                    stopVpnInternal(isRestarting = true)
+                    if (commandGeneration.get() != generation) return@withLock
+                    updateNotification(getString(R.string.status_paused))
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error in pauseVpn", e)
             }
         }
     }
@@ -566,7 +766,7 @@ class KapVpnService : VpnService() {
         }
 
         if (!isRestarting) {
-            VpnState.updateStatus(VpnStatus.DISCONNECTED)
+            VpnState.updateStatus(VpnStatus.DISCONNECTED, this@KapVpnService)
         }
 
         try {
@@ -632,6 +832,11 @@ class KapVpnService : VpnService() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, createNotification(content))
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // Keep foreground VPN service active even when main activity task is swiped away from Recents
+    }
+
     override fun onRevoke() {
         super.onRevoke()
         stopVpn()
@@ -661,7 +866,13 @@ class KapVpnService : VpnService() {
                 }
             }
         }
-        if (VpnState.status.value != VpnStatus.DISCONNECTED) VpnState.updateStatus(VpnStatus.DISCONNECTED)
+        if (VpnState.status.value != VpnStatus.DISCONNECTED) VpnState.updateStatus(VpnStatus.DISCONNECTED, this)
+        try {
+            TileService.requestListeningState(
+                this,
+                ComponentName(this, KapTileService::class.java)
+            )
+        } catch (_: Exception) {}
         try {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {}

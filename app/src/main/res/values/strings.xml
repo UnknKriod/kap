@@ -5,6 +5,10 @@
     <string name="status_connecting">Connecting…</string>
     <string name="status_connected">Connected</string>
     <string name="status_stopping">Stopping…</string>
+    <string name="status_cooldown">Cooldown (%ds)</string>
+    <string name="status_unavailable">Unavailable</string>
+    <string name="alert_channel_name">Alerts &amp; Warnings</string>
+    <string name="alert_channel_desc">Notifications for missing configurations and VPN status alerts</string>
     <string name="configurations">CONFIGURATIONS</string>
     <string name="add_configuration">Add Configuration</string>
     <string name="scan_qr">Scan QR Code</string>
@@ -78,4 +82,39 @@
     <string name="ad_blocking">Ad Blocking</string>
     <string name="ad_blocking_desc">Block advertising domains and trackers</string>
     <string name="disable_routing">Disable Routing</string>
+    <string name="tile_label">KAP Client</string>
+    <string name="vpn_permission_required">VPN permission required</string>
+    <string name="no_configs_available">No servers selected</string>
+    <string name="vpn_service_unavailable">Could not reach the VPN service. Open the app to connect.</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_skip_dialog_title">Skip onboarding?</string>
+    <string name="onboarding_skip_dialog_message">Are you sure you want to skip? Without setting up permissions, background connection and Quick Settings tile may not work properly.</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_finish">Done</string>
+    <string name="onboarding_granted">Granted</string>
+    <string name="onboarding_manual_hint">Enable it manually in the system settings, then press “Next”.</string>
+    <string name="onboarding_info_title">KAP Client</string>
+    <string name="onboarding_info_desc">A secure VPN client that routes your traffic through your own KAP server.\n\n• Full traffic encryption via the KAP protocol\n• Quick Settings tile for one-tap control\n• Reliable background operation</string>
+    <string name="onboarding_version">Version %s</string>
+    <string name="onboarding_author">Author: %s</string>
+    <string name="author_name">UnknKriod</string>
+    <string name="onboarding_vpn_title">VPN permission</string>
+    <string name="onboarding_vpn_desc">Android needs your consent to create a secure VPN tunnel. Without it the app cannot route any traffic.</string>
+    <string name="onboarding_vpn_button">Allow VPN</string>
+    <string name="onboarding_notifications_title">Notifications</string>
+    <string name="onboarding_notifications_desc">Android shows a persistent notification while the VPN is active — it is required for background services to keep running.</string>
+    <string name="onboarding_notifications_button">Allow notifications</string>
+    <string name="onboarding_battery_title">Background activity</string>
+    <string name="onboarding_battery_desc">Allow background activity so the VPN stays connected and is not killed by battery optimization.</string>
+    <string name="onboarding_battery_button">Allow background activity</string>
+    <string name="onboarding_autostart_title">Auto-start (Quick Settings tile)</string>
+    <string name="onboarding_autostart_desc">To keep the Quick Settings tile working after the app is closed, enable auto-start for KAP Client.\n\nOn most devices, the path to auto-start is:\nSettings → Apps → Auto-start\n(or Phone Manager → Auto-start).</string>
+    <string name="onboarding_autostart_button">Open settings</string>
+    <string name="autostart_dialog_title">Auto-start</string>
+    <string name="autostart_dialog_message">Did you enable auto-start for the app?</string>
+    <string name="autostart_dialog_yes">Yes</string>
+    <string name="autostart_dialog_skip">Skip</string>
+    <string name="autostart_dialog_reopen">No, open again</string>
 </resources>

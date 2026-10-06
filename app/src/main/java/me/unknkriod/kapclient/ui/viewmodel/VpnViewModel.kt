@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import androidx.activity.result.ActivityResultLauncher
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,14 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    init {
+        viewModelScope.launch {
+            configs.collect { list ->
+                VpnState.updateHasPoolConfigs(list.any { it.inPool }, getApplication())
+            }
+        }
+    }
 
     val subscriptions: StateFlow<List<Subscription>> = db.subscriptionDao().getAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -171,7 +180,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleVpn(context: Context, prepareLauncher: ActivityResultLauncher<Intent>?) {
-        if (vpnStatus.value == VpnStatus.CONNECTED || vpnStatus.value == VpnStatus.CONNECTING) {
+        if (vpnStatus.value == VpnStatus.CONNECTED) {
             val intent = Intent(context, KapVpnService::class.java).apply {
                 action = KapVpnService.ACTION_STOP
             }
@@ -181,7 +190,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                 action = KapVpnService.ACTION_RESUME
             }
             context.startService(intent)
-        } else {
+        } else if (vpnStatus.value == VpnStatus.DISCONNECTED) {
             viewModelScope.launch(Dispatchers.IO) {
                 val poolConfigs = configs.value.filter { it.inPool }
                 if (poolConfigs.isEmpty()) {
@@ -227,7 +236,18 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             action = KapVpnService.ACTION_START
             putExtra(KapVpnService.EXTRA_CONFIG_ID, configId)
         }
-        context.startService(intent)
+        // The tunnel has to run inside a foreground service, so start it as one:
+        // a plain startService() is refused when the app is not in the foreground.
+        try {
+            ContextCompat.startForegroundService(context, intent)
+        } catch (e: Exception) {
+            android.util.Log.e("VpnViewModel", "startForegroundService failed", e)
+            try {
+                context.startService(intent)
+            } catch (e2: Exception) {
+                android.util.Log.e("VpnViewModel", "startService failed", e2)
+            }
+        }
     }
 
     fun deleteConfig(config: VpnConfig) {

@@ -6,10 +6,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
@@ -19,15 +21,18 @@ import kotlinx.serialization.json.Json
 import me.unknkriod.kapclient.ui.screens.DashboardScreen
 import me.unknkriod.kapclient.ui.screens.EditConfigScreen
 import me.unknkriod.kapclient.ui.screens.LogsScreen
+import me.unknkriod.kapclient.ui.screens.OnboardingScreen
 import me.unknkriod.kapclient.ui.screens.ProxyAppsScreen
 import me.unknkriod.kapclient.ui.screens.RoutingScreen
 import me.unknkriod.kapclient.ui.screens.SettingsScreen
 import me.unknkriod.kapclient.ui.theme.KAPClientTheme
+import me.unknkriod.kapclient.ui.viewmodel.OnboardingViewModel
 import me.unknkriod.kapclient.ui.viewmodel.VpnViewModel
 import me.unknkriod.kapclient.util.RuleSetManager
 
 class MainActivity : ComponentActivity() {
     private val viewModel: VpnViewModel by viewModels()
+    private val onboardingViewModel: OnboardingViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,7 +42,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             KAPClientTheme {
-                MainContent(viewModel)
+                val onboardingCompleted by onboardingViewModel.completed.collectAsStateWithLifecycle()
+                if (onboardingCompleted) {
+                    MainContent(viewModel)
+                } else {
+                    OnboardingScreen(onFinish = onboardingViewModel::markCompleted)
+                }
             }
         }
     }

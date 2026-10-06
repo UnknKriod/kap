@@ -5,6 +5,10 @@
     <string name="status_connecting">Подключение…</string>
     <string name="status_connected">Подключено</string>
     <string name="status_stopping">Отключение…</string>
+    <string name="status_cooldown">Недоступно (%dс)</string>
+    <string name="status_unavailable">Недоступно</string>
+    <string name="alert_channel_name">Предупреждения и уведомления</string>
+    <string name="alert_channel_desc">Уведомления об отсутствии конфигураций и предупреждения VPN</string>
     <string name="configurations">КОНФИГУРАЦИИ</string>
     <string name="add_configuration">Добавить конфигурацию</string>
     <string name="scan_qr">Сканировать QR</string>
@@ -78,4 +82,39 @@
     <string name="ad_blocking">Блокировка рекламы</string>
     <string name="ad_blocking_desc">Блокировать рекламные домены и трекеры</string>
     <string name="disable_routing">Отключить маршрутизацию</string>
+    <string name="tile_label">KAP Client</string>
+    <string name="vpn_permission_required">Требуется разрешение VPN</string>
+    <string name="no_configs_available">Нет выбранных серверов</string>
+    <string name="vpn_service_unavailable">Не удалось запустить VPN-сервис. Откройте приложение.</string>
+
+    <!-- Онбординг -->
+    <string name="onboarding_skip">Пропустить</string>
+    <string name="onboarding_skip_dialog_title">Пропустить настройку?</string>
+    <string name="onboarding_skip_dialog_message">Вы уверены, что хотите пропустить настройку? Без необходимых разрешений фоновая работа и плитка быстрого доступа могут работать некорректно.</string>
+    <string name="onboarding_next">Далее</string>
+    <string name="onboarding_finish">Готово</string>
+    <string name="onboarding_granted">Разрешено</string>
+    <string name="onboarding_manual_hint">Включите вручную в настройках системы и нажмите «Далее».</string>
+    <string name="onboarding_info_title">KAP Client</string>
+    <string name="onboarding_info_desc">Безопасный VPN-клиент, маршрутизирующий трафик через ваш собственный KAP-сервер.\n\n• Полное шифрование трафика по протоколу KAP\n• Плитка быстрого доступа для управления в один тап\n• Надёжная работа в фоновом режиме</string>
+    <string name="onboarding_version">Версия %s</string>
+    <string name="onboarding_author">Автор: %s</string>
+    <string name="author_name">UnknKriod</string>
+    <string name="onboarding_vpn_title">Разрешение VPN</string>
+    <string name="onboarding_vpn_desc">Для создания защищённого VPN-туннеля Android требует вашего согласия. Без него приложение не сможет маршрутизировать трафик.</string>
+    <string name="onboarding_vpn_button">Разрешить VPN</string>
+    <string name="onboarding_notifications_title">Уведомления</string>
+    <string name="onboarding_notifications_desc">Пока VPN активен, Android показывает постоянное уведомление — оно необходимо для работы фонового сервиса.</string>
+    <string name="onboarding_notifications_button">Разрешить уведомления</string>
+    <string name="onboarding_battery_title">Фоновая работа</string>
+    <string name="onboarding_battery_desc">Разрешите фоновую работу, чтобы VPN оставался подключённым и не отключался оптимизацией батареи.</string>
+    <string name="onboarding_battery_button">Разрешить фоновую работу</string>
+    <string name="onboarding_autostart_title">Автозапуск (плитка быстрого доступа)</string>
+    <string name="onboarding_autostart_desc">Чтобы плитка быстрого доступа работала после закрытия приложения, включите автозапуск для KAP Client.\n\nНа большинстве устройств путь к автозапуску:\nНастройки → Приложения → Автозапуск\n(или Диспетчер телефона / Phone Manager → Автозапуск).</string>
+    <string name="onboarding_autostart_button">Открыть настройки</string>
+    <string name="autostart_dialog_title">Автозапуск</string>
+    <string name="autostart_dialog_message">Ты включил автозапуск для приложения?</string>
+    <string name="autostart_dialog_yes">Да</string>
+    <string name="autostart_dialog_skip">Пропустить</string>
+    <string name="autostart_dialog_reopen">Нет, открыть снова</string>
 </resources>
