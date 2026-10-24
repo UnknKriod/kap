@@ -79,6 +79,7 @@ class KapVpnService : VpnService() {
         private const val ALERT_CHANNEL_ID = "vpn_alert_channel"
         private const val NOTIFICATION_ID = 1
         private const val NO_CONFIGS_NOTIFICATION_ID = 2
+        private const val ERROR_NOTIFICATION_ID = 3
         
         const val ACTION_START = "START"
         const val ACTION_STOP = "STOP"
@@ -101,7 +102,13 @@ class KapVpnService : VpnService() {
             
             val isSwitch = lastNetwork != null && lastNetwork != network
             lastNetwork = network
-            
+
+            try {
+                setUnderlyingNetworks(arrayOf(network))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to set underlying network", e)
+            }
+
             if (VpnState.status.value == VpnStatus.CONNECTED) {
                 Log.i(TAG, "Network switched, checking connectivity...")
                 serviceScope.launch {
@@ -142,8 +149,11 @@ class KapVpnService : VpnService() {
                     runVpnTaskLocked(configId)
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in restartVpn", e)
+                    stopVpnInternal()
                     VpnState.updateStatus(VpnStatus.DISCONNECTED, this@KapVpnService)
-                    updateNotification("Connection failed: ${e.message}")
+                    notifyConnectionError("Connection failed: ${e.message}")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
                 }
             }
         }
@@ -447,6 +457,30 @@ class KapVpnService : VpnService() {
         }
     }
 
+    private fun notifyConnectionError(message: String) {
+        createAlertNotificationChannel()
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            5,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(ERROR_NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to post error notification", e)
+        }
+    }
+
     private fun startVpn(configId: Long) {
         serviceScope.launch {
             vpnLock.withLock {
@@ -460,8 +494,11 @@ class KapVpnService : VpnService() {
                     runVpnTaskLocked(configId)
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in startVpn", e)
+                    stopVpnInternal()
                     VpnState.updateStatus(VpnStatus.DISCONNECTED, this@KapVpnService)
-                    updateNotification("Connection failed: ${e.message}")
+                    notifyConnectionError("Connection failed: ${e.message}")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
                 }
             }
         }
@@ -475,6 +512,16 @@ class KapVpnService : VpnService() {
             VpnState.updateActiveConfigId(configId)
             VpnState.updateStatus(VpnStatus.CONNECTING, this)
             startForeground(NOTIFICATION_ID, createNotification(getString(R.string.status_connecting)))
+
+            try { tunInterface?.close() } catch (_: Exception) {}
+            tunInterface = null
+            runCatching { KapCore.stopSingBox() }
+            runCatching { KapCore.stop() }
+            delay(100)
+
+            if (prepare(this) != null) {
+                throw Exception("VPN permission required")
+            }
 
             val config = database.vpnConfigDao().getById(configId) ?: throw Exception("Config not found")
             val endpoints = database.vpnConfigDao().getAllInPool()
@@ -512,7 +559,18 @@ class KapVpnService : VpnService() {
             }
             try { builder.addDisallowedApplication(packageName) } catch (_: Exception) {}
 
-            tunInterface = builder.establish() ?: throw Exception("Failed to establish TUN")
+            var establishedTun: ParcelFileDescriptor? = null
+            var attempts = 0
+            while (establishedTun == null && attempts < 3) {
+                attempts++
+                establishedTun = builder.establish()
+                if (establishedTun == null && attempts < 3) {
+                    Log.w(TAG, "builder.establish() returned null, retrying (attempt $attempts)...")
+                    delay(300)
+                }
+            }
+
+            tunInterface = establishedTun ?: throw Exception("Failed to establish TUN interface")
 
             val cm = getSystemService(ConnectivityManager::class.java)
             cm.activeNetwork?.let { setUnderlyingNetworks(arrayOf(it)) }
@@ -577,6 +635,8 @@ class KapVpnService : VpnService() {
                 tunInterface?.close()
             } catch (_: Exception) {}
             tunInterface = null
+            runCatching { KapCore.stopSingBox() }
+            runCatching { KapCore.stop() }
             throw e
         }
     }
@@ -815,6 +875,7 @@ class KapVpnService : VpnService() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("KAP Client VPN").setContentText(content).setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setSmallIcon(R.drawable.ic_vpn_notification).setContentIntent(pendingIntent).setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
 
         if (VpnState.status.value == VpnStatus.PAUSED) {
             val resumePendingIntent = PendingIntent.getService(this, 3, Intent(this, KapVpnService::class.java).apply { action = ACTION_RESUME }, PendingIntent.FLAG_IMMUTABLE)
