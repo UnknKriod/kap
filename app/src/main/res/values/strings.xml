@@ -49,6 +49,7 @@
     <string name="disconnect">Disconnect</string>
     <string name="pause">Pause</string>
     <string name="resume">Resume</string>
+    <string name="unpause">Unpause</string>
     <string name="status_paused">Paused</string>
     <string name="status_optimizing">Optimizing…</string>
     <string name="wifi_auto_switch">Auto-switch</string>

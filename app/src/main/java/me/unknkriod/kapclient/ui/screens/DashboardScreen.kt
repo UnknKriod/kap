@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -393,6 +394,14 @@ fun DashboardScreen(
                 onClick = {
                     cooldownSeconds = 5
                     viewModel.toggleVpn(context, prepareLauncher)
+                },
+                onResume = {
+                    cooldownSeconds = 5
+                    viewModel.resumeVpn(context)
+                },
+                onStop = {
+                    cooldownSeconds = 5
+                    viewModel.stopVpn(context)
                 }
             )
 
@@ -862,135 +871,237 @@ fun ConnectButton(
     status: VpnStatus,
     enabled: Boolean = true,
     isLocked: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onResume: (() -> Unit)? = null,
+    onStop: (() -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val shakeOffset = remember { Animatable(0f) }
     val borderAlpha = remember { Animatable(0f) }
 
-    val isActive = status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.OPTIMIZING
-    val isOptimizing = status == VpnStatus.OPTIMIZING
-    
-    val infiniteTransition = rememberInfiniteTransition(label = "optimizing")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
-    )
-
-    val color by animateColorAsState(
-        targetValue = when {
-            isLocked -> Color(0xFF2B2B2B)
-            !enabled -> Color.Gray
-            isOptimizing -> Color(0xFF2B2B2B)
-            isActive -> MaterialTheme.colorScheme.primary
-            else -> Color(0xFF2B2B2B)
-        },
-        label = "color"
-    )
-    val iconColor by animateColorAsState(
-        targetValue = when {
-            isLocked -> if (borderAlpha.value > 0.1f) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant
-            isOptimizing -> Color(0xFFFF6F00)
-            isActive -> MaterialTheme.colorScheme.onPrimary
-            else -> MaterialTheme.colorScheme.primary
-        },
-        label = "iconColor"
-    )
-
-    Box(
-        modifier = Modifier
-            .graphicsLayer {
-                translationX = shakeOffset.value
+    fun triggerLockAnimation() {
+        scope.launch {
+            launch {
+                borderAlpha.animateTo(1f, tween(100))
+                borderAlpha.animateTo(0f, tween(400))
             }
-            .size(120.dp)
-            .clip(RoundedCornerShape(32.dp))
-            .background(color)
-            .then(
-                if (isOptimizing) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        val strokeWidth = 10.dp.toPx()
-                        val borderRadius = 32.dp.toPx()
-                        val halfStroke = strokeWidth / 2
-                        
-                        val orange = Color(0xFFFF6F00)
-                        val shader = android.graphics.SweepGradient(
-                            size.width / 2f,
-                            size.height / 2f,
-                            intArrayOf(
-                                orange.copy(alpha = 0.4f).toArgb(),
-                                orange.toArgb(),
-                                orange.copy(alpha = 0.4f).toArgb()
-                            ),
-                            floatArrayOf(0f, 0.5f, 1f)
-                        )
-                        val matrix = android.graphics.Matrix()
-                        matrix.postRotate(rotation, size.width / 2f, size.height / 2f)
-                        shader.setLocalMatrix(matrix)
+            shakeOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = 400
+                    -15f at 100
+                    15f at 200
+                    -15f at 300
+                    0f at 400
+                }
+            )
+        }
+    }
 
-                        drawRoundRect(
-                            brush = ShaderBrush(shader),
-                            topLeft = Offset(halfStroke, halfStroke),
-                            size = Size(size.width - strokeWidth, size.height - strokeWidth),
-                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-                            cornerRadius = CornerRadius(borderRadius - halfStroke)
-                        )
-                    }
-                } else {
-                    Modifier.border(
+    if (status == VpnStatus.PAUSED) {
+        Row(
+            modifier = Modifier.graphicsLayer {
+                translationX = shakeOffset.value
+            },
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Unpause / Resume Button
+            Box(
+                modifier = Modifier
+                    .size(110.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+                    .border(
                         width = 3.dp,
                         color = Color.Red.copy(alpha = borderAlpha.value),
                         shape = RoundedCornerShape(32.dp)
                     )
-                }
-            )
-            .clickable(enabled = enabled || isLocked) {
-                if (isLocked) {
-                    scope.launch {
-                        launch {
-                            borderAlpha.animateTo(1f, tween(100))
-                            borderAlpha.animateTo(0f, tween(400))
+                    .clickable(enabled = enabled || isLocked) {
+                        if (isLocked) {
+                            triggerLockAnimation()
+                        } else {
+                            (onResume ?: onClick)()
                         }
-                        shakeOffset.animateTo(
-                            targetValue = 0f,
-                            animationSpec = keyframes {
-                                durationMillis = 400
-                                -15f at 100
-                                15f at 200
-                                -15f at 300
-                                0f at 400
-                            }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = stringResource(R.string.unpause),
+                        modifier = Modifier.size(40.dp),
+                        tint = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.unpause),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Disconnect / Turn off Button
+            Box(
+                modifier = Modifier
+                    .size(110.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(Color(0xFF2B2B2B))
+                    .border(
+                        width = 3.dp,
+                        color = Color.Red.copy(alpha = borderAlpha.value),
+                        shape = RoundedCornerShape(32.dp)
+                    )
+                    .clickable(enabled = enabled || isLocked) {
+                        if (isLocked) {
+                            triggerLockAnimation()
+                        } else {
+                            (onStop ?: onClick)()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PowerSettingsNew,
+                        contentDescription = stringResource(R.string.disconnect),
+                        modifier = Modifier.size(40.dp),
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.disconnect),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    } else {
+        val isActive = status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING || status == VpnStatus.OPTIMIZING
+        val isOptimizing = status == VpnStatus.OPTIMIZING
+
+        val infiniteTransition = rememberInfiniteTransition(label = "optimizing")
+        val rotation by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "rotation"
+        )
+
+        val color by animateColorAsState(
+            targetValue = when {
+                isLocked -> Color(0xFF2B2B2B)
+                !enabled -> Color.Gray
+                isOptimizing -> Color(0xFF2B2B2B)
+                isActive -> MaterialTheme.colorScheme.primary
+                else -> Color(0xFF2B2B2B)
+            },
+            label = "color"
+        )
+        val iconColor by animateColorAsState(
+            targetValue = when {
+                isLocked -> if (borderAlpha.value > 0.1f) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant
+                isOptimizing -> Color(0xFFFF6F00)
+                isActive -> MaterialTheme.colorScheme.onPrimary
+                else -> MaterialTheme.colorScheme.primary
+            },
+            label = "iconColor"
+        )
+
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    translationX = shakeOffset.value
+                }
+                .size(120.dp)
+                .clip(RoundedCornerShape(32.dp))
+                .background(color)
+                .then(
+                    if (isOptimizing) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            val strokeWidth = 10.dp.toPx()
+                            val borderRadius = 32.dp.toPx()
+                            val halfStroke = strokeWidth / 2
+
+                            val orange = Color(0xFFFF6F00)
+                            val shader = android.graphics.SweepGradient(
+                                size.width / 2f,
+                                size.height / 2f,
+                                intArrayOf(
+                                    orange.copy(alpha = 0.4f).toArgb(),
+                                    orange.toArgb(),
+                                    orange.copy(alpha = 0.4f).toArgb()
+                                ),
+                                floatArrayOf(0f, 0.5f, 1f)
+                            )
+                            val matrix = android.graphics.Matrix()
+                            matrix.postRotate(rotation, size.width / 2f, size.height / 2f)
+                            shader.setLocalMatrix(matrix)
+
+                            drawRoundRect(
+                                brush = ShaderBrush(shader),
+                                topLeft = Offset(halfStroke, halfStroke),
+                                size = Size(size.width - strokeWidth, size.height - strokeWidth),
+                                style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                                cornerRadius = CornerRadius(borderRadius - halfStroke)
+                            )
+                        }
+                    } else {
+                        Modifier.border(
+                            width = 3.dp,
+                            color = Color.Red.copy(alpha = borderAlpha.value),
+                            shape = RoundedCornerShape(32.dp)
                         )
                     }
-                } else {
-                    onClick()
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = when {
-                isLocked -> Icons.Rounded.Lock
-                isOptimizing -> Icons.Default.Refresh
-                else -> Icons.Rounded.PowerSettingsNew
-            },
-            contentDescription = when {
-                isLocked -> "Locked"
-                isOptimizing -> "Optimizing"
-                else -> "Connect"
-            },
-            modifier = Modifier
-                .size(64.dp)
-                .graphicsLayer {
-                    if (isOptimizing) rotationZ = rotation
+                )
+                .clickable(enabled = enabled || isLocked) {
+                    if (isLocked) {
+                        triggerLockAnimation()
+                    } else {
+                        onClick()
+                    }
                 },
-            tint = iconColor
-        )
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = when {
+                    isLocked -> Icons.Rounded.Lock
+                    isOptimizing -> Icons.Default.Refresh
+                    else -> Icons.Rounded.PowerSettingsNew
+                },
+                contentDescription = when {
+                    isLocked -> "Locked"
+                    isOptimizing -> "Optimizing"
+                    else -> "Connect"
+                },
+                modifier = Modifier
+                    .size(64.dp)
+                    .graphicsLayer {
+                        if (isOptimizing) rotationZ = rotation
+                    },
+                tint = iconColor
+            )
+        }
     }
 }
 

@@ -49,6 +49,7 @@
     <string name="disconnect">Отключить</string>
     <string name="pause">Пауза</string>
     <string name="resume">Возобновить</string>
+    <string name="unpause">Снять с паузы</string>
     <string name="status_paused">На паузе</string>
     <string name="status_optimizing">Оптимизация…</string>
     <string name="wifi_auto_switch">Автопереключение серверов</string>

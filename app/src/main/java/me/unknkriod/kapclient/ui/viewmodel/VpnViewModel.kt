@@ -179,17 +179,25 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun stopVpn(context: Context) {
+        val intent = Intent(context, KapVpnService::class.java).apply {
+            action = KapVpnService.ACTION_STOP
+        }
+        context.startService(intent)
+    }
+
+    fun resumeVpn(context: Context) {
+        val intent = Intent(context, KapVpnService::class.java).apply {
+            action = KapVpnService.ACTION_RESUME
+        }
+        context.startService(intent)
+    }
+
     fun toggleVpn(context: Context, prepareLauncher: ActivityResultLauncher<Intent>?) {
         if (vpnStatus.value == VpnStatus.CONNECTED) {
-            val intent = Intent(context, KapVpnService::class.java).apply {
-                action = KapVpnService.ACTION_STOP
-            }
-            context.startService(intent)
+            stopVpn(context)
         } else if (vpnStatus.value == VpnStatus.PAUSED) {
-            val intent = Intent(context, KapVpnService::class.java).apply {
-                action = KapVpnService.ACTION_RESUME
-            }
-            context.startService(intent)
+            resumeVpn(context)
         } else if (vpnStatus.value == VpnStatus.DISCONNECTED) {
             viewModelScope.launch(Dispatchers.IO) {
                 val poolConfigs = configs.value.filter { it.inPool }
